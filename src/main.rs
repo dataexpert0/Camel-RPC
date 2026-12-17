@@ -30,6 +30,34 @@ fn get_sumatra_title() -> Option<String> {
     }
 }
 
+fn truncate_characters(text: &str, max_characters: usize) -> String {
+    text.chars().take(max_characters).collect()
+}
+
+fn get_document_info(full_title: &str) -> (String, Option<String>) {
+    let title = full_title
+        .strip_suffix(" - SumatraPDF")
+        .unwrap_or(full_title)
+        .trim();
+
+    let filename = [" - [", " – [", " — ["]
+        .iter()
+        .copied()
+        .filter_map(|separator| title.rsplit_once(separator))
+        .filter(|(_, suffix)| suffix.ends_with(']'))
+        .max_by_key(|(filename, _)| filename.len())
+        .map_or(title, |(filename, _)| filename.trim_end());
+
+    let (name, extension) = match filename.rsplit_once('.') {
+        Some((name, extension)) if !name.is_empty() && !extension.is_empty() => {
+            (name, Some(extension.to_ascii_uppercase()))
+        }
+        _ => (filename, None),
+    };
+
+    (truncate_characters(name, 128), extension)
+}
+
 fn monitor_loop() {
     let client_id = "1332844037194911775";
     
@@ -45,11 +73,15 @@ fn monitor_loop() {
         if client.connect().is_ok() {
             loop {
                 if let Some(full_title) = get_sumatra_title() {
-                    let filename = full_title.replace(" - SumatraPDF", "");
+                    let (document_title, extension) = get_document_info(&full_title);
+                    let state = extension.map_or_else(
+                        || "Reading Document".to_owned(),
+                        |extension| format!("Document extension: {extension}"),
+                    );
                     
                     let payload = activity::Activity::new()
-                        .state("Reading Document")
-                        .details(&filename)
+                        .state(&truncate_characters(&state, 128))
+                        .details(&document_title)
                         .assets(activity::Assets::new()
                             .large_image("sumatra-512")
                             .large_text("SumatraPDF"));
