@@ -5,8 +5,11 @@ use std::{thread, time, ffi::OsStr, os::windows::ffi::OsStrExt};
 use tray_item::{TrayItem, IconSource};
 use windows::{
     core::PCWSTR,
-    Win32::Foundation::HWND,
-    Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowTextW},
+    Win32::Foundation::{HWND, ERROR_ALREADY_EXISTS},
+    Win32::System::Threading::CreateMutexW,
+    Win32::UI::WindowsAndMessaging::{
+        FindWindowW, GetWindowTextW, MessageBoxW, MB_ICONINFORMATION, MB_OK,
+    },
 };
 
 fn to_pcwstr(text: &str) -> Vec<u16> {
@@ -78,9 +81,10 @@ fn monitor_loop() {
                         || "Reading Document".to_owned(),
                         |extension| format!("Document extension: {extension}"),
                     );
+                    let state = truncate_characters(&state, 128);
                     
                     let payload = activity::Activity::new()
-                        .state(&truncate_characters(&state, 128))
+                        .state(&state)
                         .details(&document_title)
                         .assets(activity::Assets::new()
                             .large_image("sumatra-512")
@@ -101,6 +105,31 @@ fn monitor_loop() {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mutex_name = to_pcwstr("Camel-RPC-SingleInstance");
+    let _instance_mutex = match unsafe {
+        CreateMutexW(None, true, PCWSTR(mutex_name.as_ptr()))
+    } {
+        Ok(mutex) => mutex,
+        Err(error) => {
+            let title = to_pcwstr("Camel");
+            let message = to_pcwstr("Could not check whether Camel is already running.");
+            unsafe {
+                MessageBoxW(HWND(0), PCWSTR(message.as_ptr()), PCWSTR(title.as_ptr()), MB_OK | MB_ICONINFORMATION);
+            }
+            return Err(error.into());
+        }
+    };
+    let already_running = std::io::Error::last_os_error().raw_os_error()
+        == Some(ERROR_ALREADY_EXISTS.0 as i32);
+
+    if already_running {
+        let title = to_pcwstr("Camel");
+        let message = to_pcwstr("Camel is already running!");
+        unsafe {
+            MessageBoxW(HWND(0), PCWSTR(message.as_ptr()), PCWSTR(title.as_ptr()), MB_OK | MB_ICONINFORMATION);
+        }
+        return Ok(());
+    }
 
     let mut tray = TrayItem::new("Camel - SumatraRPC", IconSource::Resource("icon-name"))?;
 
